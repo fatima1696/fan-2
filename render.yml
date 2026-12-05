@@ -1,0 +1,54 @@
+name: Render video
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_dir:
+        description: Remotion project directory (contains package.json)
+        default: .
+      composition:
+        description: Composition id
+        default: Diorama
+      scale:
+        description: Output scale (1 = 720x1280, 1.5 = 1080x1920)
+        default: "1.5"
+      frames:
+        description: Optional frame range, e.g. 0-90 for a quick preview (empty = full video)
+        default: ""
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180 # software WebGL (swangle) is slow: use `frames` for previews
+    defaults:
+      run:
+        working-directory: ${{ inputs.project_dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: System libraries for headless Chrome + ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libnss3 libdbus-1-3 libatk1.0-0 libasound2t64 libxrandr2 \
+            libxkbcommon-x11-0 libxfixes3 libxcomposite1 libxdamage1 libgbm-dev libcups2 libcairo2 libpango-1.0-0
+      - run: npm install --no-audit --no-fund
+      - run: npm run validate
+      - run: npx remotion browser ensure
+      - name: Smoke-test WebGL with a still
+        run: npx remotion still src/index.ts "${{ inputs.composition }}" out/smoke.png --frame=30 --gl=swangle
+      - name: Render
+        run: |
+          mkdir -p out
+          ARGS=""
+          if [ -n "${{ inputs.frames }}" ]; then ARGS="--frames=${{ inputs.frames }}"; fi
+          npx remotion render src/index.ts "${{ inputs.composition }}" out/video.mp4 \
+            --scale=${{ inputs.scale }} --gl=swangle --concurrency=2 $ARGS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.composition }}
+          path: |
+            ${{ inputs.project_dir }}/out/video.mp4
+            ${{ inputs.project_dir }}/out/smoke.png
+          if-no-files-found: error
